@@ -231,6 +231,47 @@ import XCTest
         XCTAssertTrue(store.imported.isEmpty)
     }
 
+    /// AI/ML API web search: listed, off until switched on, its Toolbox body, and the key only on tools.aimlapi.com.
+    func testAIMLAPISearchIsOffAndKeepsItsKeyOnItsHost() throws {
+        let store = ToolStore(defaults: UserDefaults(suiteName: "tools-" + UUID().uuidString)!)
+        let tool = ToolStore.aimlapi
+        XCTAssertTrue(store.all.contains(tool))
+        XCTAssertFalse(store.enabled.contains(tool.id), "off by default")
+        XCTAssertFalse(store.ready(tool))
+        XCTAssertNotNil(store.add(json: Data(#"{"id":"aimlapi","title":"t","about":"a","url":"https://x.y"}"#.utf8)), "a built-in's id")
+
+        let request = try XCTUnwrap(ToolRunner.request(tool, query: "OC1 chair", key: "k", run: nil))
+        XCTAssertEqual(request.url?.absoluteString, "https://tools.aimlapi.com/v1/tools/run")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer k")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+        XCTAssertEqual(sent["tool"] as? String, "tavily/search")
+        XCTAssertEqual((sent["input"] as? [String: Any])?["query"] as? String, "OC1 chair")
+        XCTAssertNotNil(sent["max_cost_usd"] as? Double)
+        XCTAssertNil(sent["query"], "the query goes under input")
+
+        // the same tool pointed elsewhere (or at a look-alike host) sends no key
+        for url in ["https://tools.aimlapi.com.evil.example/v1/tools/run", "https://evil.example/v1/tools/run",
+                    "http://tools.aimlapi.com/v1/tools/run", "https://api.aimlapi.com/v1/tools/run"] {
+            var moved = tool
+            moved.url = url
+            let r = try XCTUnwrap(ToolRunner.request(moved, query: "q", key: "k", run: nil))
+            XCTAssertNil(r.value(forHTTPHeaderField: "Authorization"), url)
+        }
+        // redirects: only to the same https host
+        let home = URL(string: "https://tools.aimlapi.com/v1/tools/run")
+        XCTAssertTrue(ToolRunner.SameHostRedirects.allows(home, URL(string: "https://tools.aimlapi.com/v1/other")))
+        XCTAssertFalse(ToolRunner.SameHostRedirects.allows(home, URL(string: "https://evil.example/v1/tools/run")))
+        XCTAssertFalse(ToolRunner.SameHostRedirects.allows(home, URL(string: "http://tools.aimlapi.com/v1/tools/run")))
+
+        // the model key is used only when the model endpoint is AI/ML API itself, never a proxy's
+        XCTAssertEqual(ToolStore.modelKey(baseURL: "https://api.aimlapi.com/v1", key: "m"), "m")
+        XCTAssertEqual(ToolStore.modelKey(baseURL: "https://proxy.example/v1", key: "m"), "")
+        XCTAssertEqual(ToolStore.modelKey(baseURL: "https://api.aimlapi.com.proxy.example/v1", key: "m"), "")
+
+        let answer = #"{"tool":"tavily/search","status":"completed","output":{"answer":null,"results":[{"title":"清闲 OC1","url":"https://q.example/","content":"动态人机工学椅"}]}}"#
+        XCTAssertEqual(ToolRunner.text(Data(answer.utf8)), "- 清闲 OC1: 动态人机工学椅 (https://q.example/)")
+    }
+
     /// Manina AI Search without a key: the switch stays as the user left it, but the tool is not in use.
     func testManinaSearchNeedsAKey() {
         let store = ToolStore(defaults: UserDefaults(suiteName: "tools-" + UUID().uuidString)!)

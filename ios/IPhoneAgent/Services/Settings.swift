@@ -316,6 +316,8 @@ import UIKit
                 list = try await ChatGPTAuth.shared.models()
             } else if provider == .openRouter {
                 (list, free) = try await LLMClient.openRouterModels(apiKey: apiKey)
+            } else if provider == .aimlAPI {
+                list = try await LLMClient.aimlAPIModels(apiKey: apiKey)
             } else {
                 list = try await LLMClient.models(baseURL: baseURL, apiKey: apiKey)
             }

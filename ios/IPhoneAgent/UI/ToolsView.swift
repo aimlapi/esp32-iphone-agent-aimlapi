@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Settings › Model › Tools: what the agent may look up before or while it acts (Tools.swift). Manina AI Search comes
-/// with a Manina AI key; Web Search runs on one's own Exa key; more tools come from a JSON file.
+/// with a Manina AI key; Web Search runs on one's own Exa or AI/ML API key; more tools come from a JSON file.
 struct ToolsView: View {
     @ObservedObject private var store = ToolStore.shared
     @ObservedObject private var trial = Trial.shared
@@ -108,14 +108,14 @@ private struct ToolRow: View {
     @ViewBuilder private var icon: some View {
         switch tool.builtin {
         case "handsy": Image("Logo").resizable().scaledToFit().accessibilityHidden(true)
-        case "exa": Image(systemName: "globe")
+        case "exa", "aimlapi": Image(systemName: "globe")
         default: Image(systemName: "puzzlepiece.extension")
         }
     }
 
     private var status: LocalizedStringKey {
         if tool.builtin == "handsy" { return keyed ? "Uses your Manina AI key" : "Needs a Manina AI key" }
-        if tool.needsKey && store.key(tool.id).isEmpty { return "No key yet: press and hold to set one" }
+        if tool.needsKey && store.key(for: tool).isEmpty { return "No key yet: press and hold to set one" }
         return tool.builtin == nil ? "Imported" : "Uses your own key"
     }
 }

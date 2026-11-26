@@ -2,8 +2,8 @@ import Foundation
 
 /// Tools the agent may call before or while it acts (Henry 2026-11-12): `tool <name> "query"`, answered as text the
 /// next round reads ("Looked up"). A search before acting catches a misspelt brand or a product that doesn't exist.
-/// Three kinds: Manina AI search (with a Manina AI key, run by the gateway as part of the key's plan), a built-in
-/// web search on one's own Exa key, and tools imported from a JSON file (an HTTPS endpoint that takes a query). Keys stay in the
+/// Three kinds: Manina AI search (with a Manina AI key, run by the gateway as part of the key's plan), built-in
+/// web searches on one's own Exa or AI/ML API key, and tools imported from a JSON file (an HTTPS endpoint that takes a query). Keys stay in the
 /// Keychain. No tool on: the prompt says nothing about tools.
 struct ToolSpec: Codable, Identifiable, Equatable, Hashable {
     var id: String              // also the name the model uses: lowercase letters, digits, "_"
@@ -15,7 +15,7 @@ struct ToolSpec: Codable, Identifiable, Equatable, Hashable {
     var key_prefix: String? = "Bearer "
     var query_field = "query"
     var body: [String: String]? = nil
-    var builtin: String? = nil  // "handsy", "exa"
+    var builtin: String? = nil  // "handsy", "exa", "aimlapi"
 
     var needsKey: Bool { builtin != "handsy" && key_header != nil }
     static func validID(_ id: String) -> Bool {
@@ -64,6 +64,9 @@ extension ToolSpec {
     static let exa = ToolSpec(id: "web", title: "Web Search (Exa)", about: "Search the web: titles, links and snippets.",
                               url: "https://api.exa.ai/search", key_header: "x-api-key", key_prefix: "",
                               body: ["numResults": "5", "type": "auto"], builtin: "exa")
+    /// AI/ML API's Toolbox runs one tool per call (ToolRunner.aimlTool). Off until switched on.
+    static let aimlapi = ToolSpec(id: "aimlapi", title: "Web Search (AI/ML API)", about: "Search the web: titles, links and snippets.",
+                                  url: "https://tools.aimlapi.com/v1/tools/run", builtin: "aimlapi")
 
     @Published private(set) var imported: [ToolSpec]
     @Published private(set) var enabled: Set<String>
@@ -76,13 +79,13 @@ extension ToolSpec {
     }
 
     /// Every tool this build can show, built-in first.
-    var all: [ToolSpec] { (Trial.available ? [Self.handsy] : []) + [Self.exa] + imported }
+    var all: [ToolSpec] { (Trial.available ? [Self.handsy] : []) + [Self.exa, Self.aimlapi] + imported }
 
     /// Usable now: switched on, and its key (Manina AI's or its own) is there.
     /// Has what it needs to run: Manina AI Search a Manina AI key, a tool that takes a key its own.
     func usable(_ tool: ToolSpec, keyed: Bool) -> Bool {
         if tool.builtin == "handsy" { return keyed }
-        return !tool.needsKey || !key(tool.id).isEmpty
+        return !tool.needsKey || !key(for: tool).isEmpty
     }
     func ready(_ tool: ToolSpec) -> Bool { enabled.contains(tool.id) && usable(tool, keyed: Trial.shared.keyed) }
     var active: [ToolSpec] { all.filter(ready) }
@@ -93,6 +96,16 @@ extension ToolSpec {
     }
 
     func key(_ id: String) -> String { Keychain.get("tool-key-" + id) ?? "" }
+    /// The key a call sends: AI/ML API's own tool key, else the model key when the model endpoint is AI/ML API itself
+    /// (never a proxy's key, so one set for another endpoint never reaches AI/ML API).
+    func key(for tool: ToolSpec) -> String {
+        let own = key(tool.id)
+        guard tool.builtin == "aimlapi", own.isEmpty else { return own }
+        return Self.modelKey(baseURL: defaults.string(forKey: "baseURL") ?? "", key: Keychain.get("llm-api-key") ?? "")
+    }
+    static func modelKey(baseURL: String, key: String) -> String {
+        URL(string: baseURL)?.host == URL(string: ModelProvider.aimlAPI.baseURL)?.host ? key : ""
+    }
     func setKey(_ id: String, _ value: String) {
         Keychain.set(value.trimmingCharacters(in: .whitespacesAndNewlines), for: "tool-key-" + id)
         objectWillChange.send()
@@ -105,7 +118,7 @@ extension ToolSpec {
         guard let tools = (try? decoder.decode([ToolSpec].self, from: data)) ?? (try? decoder.decode(ToolSpec.self, from: data)).map({ [$0] }),
               !tools.isEmpty else { return String(localized: "Not a tool file.") }
         for tool in tools {
-            guard ToolSpec.validID(tool.id), tool.id != Self.handsy.id, tool.id != Self.exa.id else {
+            guard ToolSpec.validID(tool.id), ![Self.handsy.id, Self.exa.id, Self.aimlapi.id].contains(tool.id) else {
                 return String(localized: "The tool's id must be 2–24 lowercase letters, digits or _, and not a built-in one.")
             }
             guard let url = URL(string: tool.url), url.scheme == "https" else { return String(localized: "A tool's address must be https.") }
@@ -158,6 +171,10 @@ extension ToolSpec {
 /// One tool call: the request, and its answer cut down to text the model can read.
 enum ToolRunner {
     static let limit = 1_500
+    /// AI/ML API Toolbox: its host (the only one its key goes to), the search it runs, and the most a call may cost.
+    static let aimlHost = "tools.aimlapi.com"
+    static let aimlTool = "tavily/search"
+    static let aimlCost = 0.03
 
     static func request(_ tool: ToolSpec, query: String, key: String, run: String?) -> URLRequest? {
         guard var components = URLComponents(string: tool.url) else { return nil }
@@ -167,13 +184,18 @@ enum ToolRunner {
         guard let url = components.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = tool.method == "GET" ? "GET" : "POST"
-        if let header = tool.key_header, !key.isEmpty { request.setValue((tool.key_prefix ?? "") + key, forHTTPHeaderField: header) }
+        // the AI/ML API key goes to its Toolbox host only, whatever the address says
+        let keyed = tool.builtin != "aimlapi" || (url.scheme == "https" && url.host == aimlHost)
+        if let header = tool.key_header, !key.isEmpty, keyed { request.setValue((tool.key_prefix ?? "") + key, forHTTPHeaderField: header) }
         if let run { request.setValue(run, forHTTPHeaderField: "X-Run-ID") }
         if tool.builtin == "handsy" { request.setValue(DeviceInfo.model, forHTTPHeaderField: "X-Device-Model") }
         if request.httpMethod == "POST" {
             var body: [String: Any] = [tool.query_field: query]
             for (k, v) in tool.body ?? [:] { body[k] = Int(v).map { $0 as Any } ?? v }
             if tool.builtin == "exa" { body["contents"] = ["text": ["maxCharacters": 600]] }  // snippets, not just links
+            if tool.builtin == "aimlapi" {  // the Toolbox takes the tool's own arguments under `input`
+                body = ["tool": aimlTool, "input": ["query": query, "max_results": 5], "max_cost_usd": aimlCost]
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
@@ -183,6 +205,9 @@ enum ToolRunner {
     /// Search-shaped JSON (`results` with title/url/content or snippet, an `answer`) as lines; anything else as text.
     static func text(_ data: Data) -> String {
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let output = json["output"] as? [String: Any], json["tool"] != nil {  // AI/ML API Toolbox: the tool's answer
+                return text((try? JSONSerialization.data(withJSONObject: output)) ?? Data())
+            }
             var lines: [String] = []
             if let answer = json["answer"] as? String, !answer.isEmpty { lines.append(answer) }
             for item in (json["results"] as? [[String: Any]] ?? []).prefix(6) {
@@ -207,10 +232,11 @@ enum ToolRunner {
             return "no tool \"\(name)\" here; tools: " + (store.active.map(\.id).joined(separator: ", ").nilIfEmpty ?? "none")
         }
         guard !query.isEmpty else { return "tool \(name): nothing to look up" }
-        let key = tool.builtin == "handsy" ? Trial.shared.key : store.key(tool.id)
+        let key = tool.builtin == "handsy" ? Trial.shared.key : store.key(for: tool)
         guard let request = request(tool, query: query, key: key, run: run) else { return "tool \(name): bad address" }
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let session = tool.builtin == "aimlapi" ? Self.sameHost : URLSession.shared
+            let (data, response) = try await session.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             DebugLog.write("tool \(name): HTTP \(code), \(data.count) bytes")
             guard (200..<300).contains(code) else { return "tool \(name) failed (HTTP \(code)); go on without it" }
@@ -221,6 +247,18 @@ enum ToolRunner {
             return "tool \(name) failed (\(error.localizedDescription)); go on without it"
         }
     }
+}
+
+extension ToolRunner {
+    /// Follows a redirect only on the same https host, so a key never goes on to another one.
+    final class SameHostRedirects: NSObject, URLSessionTaskDelegate {
+        static func allows(_ from: URL?, _ to: URL?) -> Bool { to?.scheme == "https" && from?.host != nil && to?.host == from?.host }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(Self.allows(task.originalRequest?.url, request.url) ? request : nil)
+        }
+    }
+    static let sameHost = URLSession(configuration: .default, delegate: SameHostRedirects(), delegateQueue: nil)
 }
 
 private extension String {

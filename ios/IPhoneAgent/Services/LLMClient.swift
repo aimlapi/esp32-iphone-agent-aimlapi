@@ -451,12 +451,34 @@ struct LLMError: LocalizedError {
         return (ids, free)
     }
 
-    private static func listing(baseURL: String, apiKey: String) async throws -> [[String: Any]] {
+    /// AI/ML API's chat models (`type` openai/chat-completions) that read images and answer in text. Its plain
+    /// /models also lists image, video and speech models and leaves out modalities; `include=all` has them.
+    static func aimlAPIModels(apiKey: String) async throws -> [String] {
+        aimlAPIChatModels(try await listing(baseURL: ModelProvider.aimlAPI.baseURL, apiKey: apiKey, query: "include=all"))
+    }
+
+    static func aimlAPIChatModels(_ items: [[String: Any]]) -> [String] {
+        var seen = Set<String>()
+        return items.compactMap { m -> String? in
+            guard let id = m["id"] as? String, m["type"] as? String == "openai/chat-completions" else { return nil }
+            let modalities = m["modalities"] as? [String: Any]
+            guard (modalities?["input"] as? [String])?.contains("image") == true,
+                  modalities?["output"] as? [String] == ["text"] else { return nil }
+            return seen.insert(id).inserted ? id : nil
+        }
+    }
+
+    private static func listing(baseURL: String, apiKey: String, query: String? = nil) async throws -> [[String: Any]] {
         var trimmed = baseURL
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
         guard let base = URL(string: trimmed) else { throw LLMError(message: "invalid base URL") }
         try AIConsent.check(trimmed)
-        var request = URLRequest(url: base.appendingPathComponent("models"), timeoutInterval: 20)
+        var url = base.appendingPathComponent("models")
+        if let query, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.query = query
+            url = components.url ?? url
+        }
+        var request = URLRequest(url: url, timeoutInterval: 20)
         if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

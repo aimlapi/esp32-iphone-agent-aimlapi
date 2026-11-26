@@ -2,7 +2,7 @@ import Foundation
 
 /// Presets only configure public endpoints. Users always supply their own credentials.
 enum ModelProvider: String, CaseIterable, Identifiable {
-    case openAI, gemini, qwen, qwenInternational, deepSeek, openRouter, nvidia, nebius, hCompany, zhipu, others
+    case openAI, gemini, qwen, qwenInternational, deepSeek, openRouter, aimlAPI, nvidia, nebius, hCompany, zhipu, others
     case handsyTrial  // free line (Trial/); listed only in builds that have it
     case chatGPT  // Sign in with ChatGPT: the user's own plan, no API key (ChatGPTAuth)
     var id: String { rawValue }
@@ -14,6 +14,7 @@ enum ModelProvider: String, CaseIterable, Identifiable {
         case .qwenInternational: return "Qwen · International"
         case .deepSeek: return "DeepSeek"
         case .openRouter: return "OpenRouter"
+        case .aimlAPI: return "AI/ML API"
         case .nvidia: return "NVIDIA"
         case .nebius: return "Nebius"
         case .hCompany: return "H Company"
@@ -26,6 +27,7 @@ enum ModelProvider: String, CaseIterable, Identifiable {
     var baseURL: String {
         switch self {
         case .openRouter: return "https://openrouter.ai/api/v1"
+        case .aimlAPI: return "https://api.aimlapi.com/v1"
         case .openAI: return "https://api.openai.com/v1"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
         case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -44,6 +46,7 @@ enum ModelProvider: String, CaseIterable, Identifiable {
         let address: String
         switch self {
         case .openRouter: address = "https://openrouter.ai/settings/keys"
+        case .aimlAPI: address = "https://aimlapi.com/app/keys"
         case .openAI: address = "https://platform.openai.com/api-keys"
         case .gemini: address = "https://aistudio.google.com/apikey"
         case .qwen: address = "https://bailian.console.aliyun.com/"
@@ -66,6 +69,7 @@ enum ModelProvider: String, CaseIterable, Identifiable {
         case .qwen, .qwenInternational: return .asset("QwenLogo")
         case .deepSeek: return .asset("DeepSeekLogo")
         case .openRouter: return .asset("OpenRouterLogo")
+        case .aimlAPI: return .letter("A")
         case .nvidia: return .asset("NVIDIALogo")
         case .nebius: return .asset("NebiusLogo")
         case .hCompany: return .asset("HCompanyLogo")

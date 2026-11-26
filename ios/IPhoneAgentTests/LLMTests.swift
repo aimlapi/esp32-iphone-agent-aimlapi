@@ -58,9 +58,29 @@ final class StubProtocol: URLProtocol {
         XCTAssertEqual(ModelProvider.infer(baseURL: "https://api.openai.com/v1", model: "custom"), .openAI)
         XCTAssertEqual(ModelProvider.infer(baseURL: "http://192.168.1.4:8080/v1", model: "local"), .others)
         XCTAssertNotEqual(ModelProvider.qwen.baseURL, ModelProvider.qwenInternational.baseURL)
-        for p in [ModelProvider.nvidia, .nebius, .hCompany, .zhipu] {
+        for p in [ModelProvider.nvidia, .nebius, .hCompany, .zhipu, .aimlAPI] {
             XCTAssertEqual(ModelProvider.infer(baseURL: p.baseURL + "/", model: "x"), p)
         }
+    }
+
+    /// AI/ML API: its own entry with its endpoint and key page; the picker gets its chat models that read images.
+    func testAIMLAPIPresetListsItsVisionChatModels() {
+        XCTAssertEqual(ModelProvider.aimlAPI.title, "AI/ML API")
+        XCTAssertEqual(ModelProvider.aimlAPI.baseURL, "https://api.aimlapi.com/v1")
+        XCTAssertEqual(ModelProvider.aimlAPI.host, "api.aimlapi.com")
+        XCTAssertEqual(ModelProvider.aimlAPI.keyURL?.absoluteString, "https://aimlapi.com/app/keys")
+        XCTAssertFalse(ModelProvider.aimlAPI.recommended, "not benchmarked yet: under More Providers")
+        let items: [[String: Any]] = [
+            ["id": "google/gemini-3.8-flash", "type": "openai/chat-completions",
+             "modalities": ["input": ["image", "text"], "output": ["text"]]],
+            ["id": "openai/gpt-text-only", "type": "openai/chat-completions", "modalities": ["input": ["text"], "output": ["text"]]],
+            ["id": "google/nano-banana", "type": "openai/chat-completions",
+             "modalities": ["input": ["image", "text"], "output": ["image", "text"]]],
+            ["id": "flux/schnell", "type": "openai/image-generations", "modalities": ["input": ["image", "text"], "output": ["text"]]],
+            ["id": "google/gemini-3.8-flash", "type": "openai/chat-completions",
+             "modalities": ["input": ["image", "text"], "output": ["text"]]],
+        ]
+        XCTAssertEqual(LLMClient.aimlAPIChatModels(items), ["google/gemini-3.8-flash"])
     }
 
     func testTestedModelsCarryValidParametersAndTwoRecommended() {
